@@ -44,8 +44,8 @@ target_include_directories(${PROJECT_NAME}.elf
 
 set(MAIN_SOURCE_SRCS_CLI
     ${CLI_APP_SRCS}
-	${freertos_SOURCE_DIR}/tinyusb/apps/usb_main.c
-	${freertos_SOURCE_DIR}/tinyusb/apps/msc_app.c
+	${freertos_SOURCE_DIR}/drivers/usb/usb_main.c
+	${freertos_SOURCE_DIR}/drivers/usb/msc_app.c
     )
 
 target_link_libraries(${PROJECT_NAME}.elf

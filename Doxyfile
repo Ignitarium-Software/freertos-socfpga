@@ -831,7 +831,6 @@ WARN_LOGFILE           =
 
 INPUT                  = FreeRTOS/Demo/SOCFPGA/apps/samples/cli_app \
                          drivers \
-                         tinyusb/apps \
                          samples \
                          FreeRTOS/Demo/SOCFPGA/apps/samples/main_freertosplus_basic/
 

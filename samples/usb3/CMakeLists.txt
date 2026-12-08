@@ -45,8 +45,8 @@ file(GLOB SAMPLE_SRCS ./*.c)
 target_sources(${PROJECT_NAME}.elf
     PRIVATE main.c
     ${SAMPLE_SRCS}
-    ${freertos_SOURCE_DIR}/tinyusb/apps/usb_main.c
-    ${freertos_SOURCE_DIR}/tinyusb/apps/msc_app.c
+    ${freertos_SOURCE_DIR}/drivers/usb/usb_main.c
+    ${freertos_SOURCE_DIR}/drivers/usb/msc_app.c
     ${freertos_SOURCE_DIR}/samples/common/socfpga_mmc.c
 )
 
