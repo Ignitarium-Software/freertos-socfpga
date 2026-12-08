@@ -7,15 +7,12 @@
 [submodule "tools/ATF"]
 	path = tools/ATF
 	url = https://github.com/altera-fpga/arm-trusted-firmware.git
-	branch = socfpga_v2.14.0
 [submodule "fcs_lib/libfcs"]
 	path = fcs/libfcs
-	url = https://github.com/Ignitarium-Technology/libfcs.git
-	branch = freertos-porting
+	url = https://github.com/altera-fpga/libfcs.git
 [submodule "rsu_lib/librsu"]
 	path = rsu/librsu
-	url = https://github.com/Ignitarium-Technology/librsu.git
-	branch = freertos-porting
+	url = https://github.com/altera-fpga/librsu.git
 [submodule "tinyusb"]
 	path = tinyusb
 	url = https://github.com/Ignitarium-Technology/tinyusb.git

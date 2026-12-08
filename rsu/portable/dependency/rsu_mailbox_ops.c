@@ -16,14 +16,18 @@
 #include "RSU_OSAL_types.h"
 #include "hal/RSU_plat_mailbox.h"
 #include <utils/RSU_logging.h>
+#include "socfpga_sip_handler.h"
 #include "socfpga_mbox_client.h"
 
-#define RESP_SIZE                1U
 #define RESP_STATUS              0U
-#define RSU_GET_SPT_ADDR_RESP    16U
-#define RSU_GET_STATUS_RESP      36U
-#define RSU_UPDATE_ARG_SIZE      8U
-#define RSU_NOTIFY_ARG_SIZE      4U
+#define RSU_GET_SPT      0x420000EAU
+#define RSU_GET_STATUS   0x420000EBU
+#define RSU_NOTIFY       0x420000ECU
+#define RSU_UPDATE       0xC200000CUL
+#define RSU_GET_SPT_ADDR_RESP    3U
+#define RSU_GET_STATUS_RESP      9U
+#define RSU_NOTIFY_RESP          1U
+#define SMC_REG_COUNT            12U
 sdm_client_handle_t rsu_client = NULL;
 osal_semaphore_t rsu_sem;
 
@@ -33,10 +37,9 @@ void rsu_callback(uint64_t *resp_data)
     osal_semaphore_post(rsu_sem);
 }
 
-static RSU_OSAL_INT plat_mbox_get_rsu_status(struct mbox_status_info *data)
+RSU_OSAL_INT plat_mbox_get_rsu_status(struct mbox_status_info *data)
 {
-    uint32_t *rsu_status_resp;
-    uint64_t smc_resp[2] = {0};
+    uint64_t rsu_status_resp[RSU_GET_STATUS_RESP] = {0};
     int ret = 0;
     if (rsu_client == NULL)
     {
@@ -47,79 +50,50 @@ static RSU_OSAL_INT plat_mbox_get_rsu_status(struct mbox_status_info *data)
     {
         return -EINVAL;
     }
-    rsu_status_resp = pvPortMalloc(RSU_GET_STATUS_RESP);
-    if (rsu_status_resp == NULL)
-    {
-        return -1;
-    }
-    cache_force_invalidate(rsu_status_resp, RSU_GET_STATUS_RESP);
-    ret = mbox_send_command(rsu_client, 0x5B, NULL, 0, rsu_status_resp,
-            RSU_GET_STATUS_RESP, smc_resp, sizeof(smc_resp));
+    cache_force_invalidate(rsu_status_resp, sizeof(rsu_status_resp));
+    ret = sip_svc_send(rsu_client, RSU_GET_STATUS, NULL, 0,
+            rsu_status_resp, sizeof(rsu_status_resp));
     if (ret)
     {
         RSU_LOG_ERR("Failed to get the mailbox status");
-        vPortFree(rsu_status_resp);
         return ret;
     }
     ret = osal_semaphore_wait(rsu_sem, OSAL_TIMEOUT_WAIT_FOREVER);
-    if ((ret == pdTRUE) && (smc_resp[RESP_STATUS] == 0))
+    if ((ret == pdTRUE) && (rsu_status_resp[RESP_STATUS] == 0))
     {
-        cache_force_invalidate(rsu_status_resp, smc_resp[RESP_SIZE]);
-        data->current_image   =  (uint64_t)rsu_status_resp[0];
-        data->fail_image      =  (uint64_t)rsu_status_resp[2];
-        data->state           =  (uint64_t)rsu_status_resp[4];
-        data->version         =  (uint64_t)rsu_status_resp[5];
-        data->error_location  =  (uint64_t)rsu_status_resp[6];
-        data->error_details   =  (uint64_t)rsu_status_resp[7];
-        data->retry_counter   =  (uint64_t)rsu_status_resp[8];
+        cache_force_invalidate(rsu_status_resp, sizeof(rsu_status_resp));
+        data->current_image   =  rsu_status_resp[1];
+        data->fail_image      =  rsu_status_resp[2];
+        data->state           =  rsu_status_resp[3];
+        data->version         =  rsu_status_resp[4];
+        data->error_location  =  rsu_status_resp[6];
+        data->error_details   =  rsu_status_resp[7];
+        data->retry_counter   =  rsu_status_resp[8];
+        return 0;
     }
-
-    vPortFree(rsu_status_resp);
-    return 0;
+    return -1;
 }
 
 static RSU_OSAL_INT plat_mbox_send_rsu_update(RSU_OSAL_U64 addr)
 {
     int ret;
-    uint32_t *rsu_update_args;
-    uint64_t smc_resp[2] = {0};
-    if (rsu_client == NULL)
-    {
-        RSU_LOG_ERR("Mailbox is not initialized!!");
-        return -1;
-    }
-    rsu_update_args = pvPortMalloc(RSU_UPDATE_ARG_SIZE);
-    if (rsu_update_args == NULL)
-    {
-        return -1;
-    }
-    rsu_update_args[0] = addr & 0XFFFFFFFF;
-    rsu_update_args[1] = (addr >> 32) & 0xFFFFFFFF;
-    cache_force_write_back(rsu_update_args, RSU_UPDATE_ARG_SIZE);
-    ret = mbox_send_command(rsu_client, 0x5C, rsu_update_args,
-            RSU_UPDATE_ARG_SIZE,
-            NULL, 0, smc_resp, sizeof(smc_resp));
+    uint64_t smc_regs[SMC_REG_COUNT] = {0};
+
+    smc_regs[0] = addr;
+    cache_force_write_back(smc_regs, sizeof(smc_regs));
+    ret = smc_call(RSU_UPDATE, smc_regs);
     if (ret)
     {
         RSU_LOG_ERR("Failed to send mailbox command");
-        vPortFree(rsu_update_args);
         return ret;
     }
-    ret = osal_semaphore_wait(rsu_sem, OSAL_TIMEOUT_WAIT_FOREVER);
-    if ((ret == pdTRUE) && (smc_resp[RESP_STATUS] == 0))
-    {
-        vPortFree(rsu_update_args);
-        return 0;
-    }
-    vPortFree(rsu_update_args);
-    return ret;
+    return 0;
 }
 
 static RSU_OSAL_INT plat_mbox_get_spt_addresses(
         struct mbox_data_rsu_spt_address *data)
 {
-    uint32_t *spt_addr_resp;
-    uint64_t smc_resp[2] = {0};
+    uint64_t spt_addr_resp[RSU_GET_SPT_ADDR_RESP] = {0};
     int ret = 0;
     if (rsu_client == NULL)
     {
@@ -130,66 +104,50 @@ static RSU_OSAL_INT plat_mbox_get_spt_addresses(
     {
         return -EINVAL;
     }
-    spt_addr_resp = pvPortMalloc(RSU_GET_SPT_ADDR_RESP);
-    if (spt_addr_resp == NULL)
-    {
-        return -1;
-    }
-    cache_force_write_back(spt_addr_resp, RSU_GET_SPT_ADDR_RESP);
-    ret = mbox_send_command(rsu_client, 0x5A, NULL, 0, spt_addr_resp,
-            RSU_GET_SPT_ADDR_RESP, smc_resp, sizeof(smc_resp));
+    cache_force_write_back(spt_addr_resp, sizeof(spt_addr_resp));
+    ret = sip_svc_send(rsu_client, RSU_GET_SPT, NULL, 0,
+            spt_addr_resp, sizeof(spt_addr_resp));
     if (ret)
     {
         RSU_LOG_ERR("Failed to get the mailbox status");
-        vPortFree(spt_addr_resp);
         return ret;
     }
     ret = osal_semaphore_wait(rsu_sem, OSAL_TIMEOUT_WAIT_FOREVER);
-    if ((ret == pdTRUE) && (smc_resp[0] == 0))
+    if ((ret == pdTRUE) && (spt_addr_resp[RESP_STATUS] == 0))
     {
-        cache_force_invalidate(spt_addr_resp, smc_resp[RESP_SIZE]);
-        data->spt0_address =  (uint64_t)((((uint64_t)spt_addr_resp[0]) <<
-                32) | (uint64_t)spt_addr_resp[1]);
-        data->spt1_address =  (uint64_t)((((uint64_t)spt_addr_resp[2]) <<
-                32) | (uint64_t)spt_addr_resp[3]);
+        cache_force_invalidate(spt_addr_resp, sizeof(spt_addr_resp));
+        data->spt0_address =  spt_addr_resp[1];
+        data->spt1_address =  spt_addr_resp[2];
+        return 0;
     }
-    vPortFree(spt_addr_resp);
-    return 0;
+    return -1;
 }
 
 static RSU_OSAL_INT plat_mbox_rsu_notify(RSU_OSAL_U32 notify)
 {
     int32_t ret;
-    uint32_t *rsu_notify_arg;
-    uint64_t smc_resp[2] = {0};
+    uint64_t rsu_notify_arg[1] = {0};
+    uint64_t rsu_notify_resp[RSU_NOTIFY_RESP] = {0};
     if (rsu_client == NULL)
     {
         RSU_LOG_ERR("Mailbox is not initialized!!");
         return -1;
     }
-    rsu_notify_arg = pvPortMalloc(RSU_NOTIFY_ARG_SIZE);
-    if (rsu_notify_arg == NULL)
-    {
-        return -1;
-    }
-    *rsu_notify_arg = notify;
-    cache_force_invalidate(rsu_notify_arg, RSU_NOTIFY_ARG_SIZE);
-    ret = mbox_send_command(rsu_client, 0x5D, rsu_notify_arg,
-            RSU_NOTIFY_ARG_SIZE,
-            NULL, 0, smc_resp, sizeof(smc_resp));
+    rsu_notify_arg[0] = notify;
+    cache_force_invalidate(rsu_notify_arg, sizeof(rsu_notify_arg));
+    ret = sip_svc_send(rsu_client, RSU_NOTIFY, rsu_notify_arg,
+            sizeof(rsu_notify_arg), rsu_notify_resp,
+            sizeof(rsu_notify_resp));
     if (ret)
     {
         RSU_LOG_ERR("Failed to get the mailbox status");
-        vPortFree(rsu_notify_arg);
         return ret;
     }
     ret = osal_semaphore_wait(rsu_sem, OSAL_TIMEOUT_WAIT_FOREVER);
-    if ((ret == pdTRUE) && (smc_resp[RESP_STATUS] == 0))
+    if ((ret == pdTRUE) && (rsu_notify_resp[RESP_STATUS] == 0))
     {
-        vPortFree(rsu_notify_arg);
         return 0;
     }
-    vPortFree(rsu_notify_arg);
     return -1;
 }
 

@@ -15,6 +15,7 @@
 #include "socfpga_mbox_client.h"
 #include "socfpga_cache.h"
 #include "hal/RSU_plat_misc.h"
+#include "hal/RSU_plat_mailbox.h"
 #include <utils/RSU_logging.h>
 #include "RSU_OSAL_types.h"
 
@@ -22,7 +23,6 @@
     ((reg >> start) & ((1U << (end - start + 1U)) - 1U))
 
 #define RSU_VERSION_DCMF_IDX(val)    FIELD_EXTRACT(val, 28, 31)
-#define RSU_GET_STATUS_RESP    36U
 #define RSU_MAX_RETRY_LIMIT (3UL)
 #define DCMF_SIZE               0x080000
 #define DCMF0_VERSION_OFFSET    0x000420
@@ -38,10 +38,11 @@ extern sdm_client_handle_t rsu_client;
 extern flash_handle_t rsu_rtos_qspi_handle;
 extern osal_semaphore_t rsu_sem;
 
+extern RSU_OSAL_INT plat_mbox_get_rsu_status(struct mbox_status_info *data);
+
 static RSU_OSAL_INT rsu_get_dcmf_status(struct rsu_dcmf_status *data)
 {
-    uint32_t *rsu_status_resp;
-    uint64_t smc_resp[2] = {0};
+    struct mbox_status_info status_info;
     uint32_t crt_dcmf, idx;
     int ret;
     if (data == NULL)
@@ -54,32 +55,15 @@ static RSU_OSAL_INT rsu_get_dcmf_status(struct rsu_dcmf_status *data)
         RSU_LOG_ERR("Failure in opening RSU client handle\r\n");
         return -1;
     }
-    rsu_status_resp = pvPortMalloc(RSU_GET_STATUS_RESP);
-    if (rsu_status_resp == NULL)
-    {
-        return -EFAULT;
-    }
-    cache_force_invalidate(rsu_status_resp, RSU_GET_STATUS_RESP);
-    ret = mbox_send_command(rsu_client, 0x5B, NULL, 0, rsu_status_resp,
-            RSU_GET_STATUS_RESP, smc_resp, sizeof(smc_resp));
+    cache_force_invalidate(&status_info, sizeof(status_info));
+    ret = plat_mbox_get_rsu_status(&status_info);
     if (ret != 0)
     {
         RSU_LOG_ERR("Failed to get the mailbox status");
-        vPortFree(rsu_status_resp);
         return ret;
     }
-    if (osal_semaphore_wait(rsu_sem, OSAL_TIMEOUT_WAIT_FOREVER) != pdTRUE)
-    {
-        RSU_LOG_ERR("Failed to get the semaphore");
-        vPortFree(rsu_status_resp);
-        return -EFAULT;
-    }
-    if (smc_resp[0] != 0UL)
-    {
-        return -EFAULT;
-    }
-    cache_force_invalidate(rsu_status_resp, RSU_GET_STATUS_RESP);
-    crt_dcmf =  RSU_VERSION_DCMF_IDX(rsu_status_resp[4]);
+    cache_force_invalidate(&status_info, sizeof(status_info));
+    crt_dcmf =  RSU_VERSION_DCMF_IDX((uint32_t)status_info.version);
 
     if (rsu_rtos_qspi_handle == NULL)
     {
@@ -101,7 +85,7 @@ static RSU_OSAL_INT rsu_get_dcmf_status(struct rsu_dcmf_status *data)
         {
             continue;
         }
-        ret = flash_read_sync(rsu_rtos_qspi_handle, crt_dcmf * DCMF_SIZE,
+        ret = flash_read_sync(rsu_rtos_qspi_handle, idx * DCMF_SIZE,
                 (uint8_t *)buf_b, DCMF_SIZE);
         if (ret != 0)
         {
